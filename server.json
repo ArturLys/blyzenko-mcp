@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ArturLys/blyzenko-mcp",
+  "description": "Unofficial lightweight MCP server for Blyzenko grocery catalog, promos, cart preview, and order history",
+  "repository": {
+    "url": "https://github.com/ArturLys/blyzenko-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "blyzenko-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "BLYZENKO_TOKEN",
+          "description": "Optional Blyzenko auth token (public catalog search and promos work without login; or mount ~/.config/blyzenko/session.json)",
+          "isRequired": false,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "BLYZENKO_STORE_ID",
+          "description": "Optional default Blyzenko store ID to scope store inventory and cart calculation",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

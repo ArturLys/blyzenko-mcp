@@ -20,6 +20,16 @@ def test_extract_unit_price() -> None:
     assert extract_unit_price(p1) == "50.00 UAH/kg"
     p2 = Product(productId="2", name="Вода Моршинська 1.5л", price=22.5)
     assert extract_unit_price(p2) == "15.00 UAH/L"
+    p3 = Product(
+        productId="3",
+        name="Філе Куряче ваг ~500г",
+        measurementUnit="кг",
+        multiplicityDelivery=0.5,
+        weightNetto=0.5,
+        price=137.495,
+        discount={"amount": 27.499, "amountPerKg": 274.99, "percent": 20.29},
+    )
+    assert extract_unit_price(p3) == "274.99 UAH/kg"
 
 
 def test_keyless_stdio_boot_and_list_tools(tmp_path: Path) -> None:

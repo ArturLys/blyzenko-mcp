@@ -35,7 +35,9 @@ _WEIGHT_RE = re.compile(
 
 
 def extract_unit_price(p: Product) -> str | None:
-    """Compute normalized UAH/kg or UAH/L from name unit regex or weightNetto."""
+    """Compute normalized UAH/kg or UAH/L, handling weighted kg items and packaged units."""
+    if p.price_per_kg is not None:
+        return f"{p.price_per_kg:.2f} UAH/kg"
     price = p.effective_price
     if not price or price <= 0:
         return None
@@ -85,10 +87,13 @@ def _format_products_ai(
     lines.append("|---|---:|---:|---:|---:|---|")
     for p in products:
         price = f"{p.effective_price:.2f} UAH" if p.effective_price is not None else "—"
+        if p.is_weighted:
+            price += f" / {p.step_kg:g}kg"
         unit_p = extract_unit_price(p) or "—"
+        reg = p.regular_step_price
         sale = (
-            f"-{p.discount_percent:.0f}% (was {p.regularPrice:.2f})"
-            if p.discount_percent > 0 and p.regularPrice
+            f"-{p.discount_percent:.0f}% (was {reg:.2f})"
+            if p.discount_percent > 0 and reg
             else "—"
         )
         stock = str(p.availableQuantity) if p.availableQuantity is not None else ("yes" if p.isAvailable else "no")
@@ -189,6 +194,8 @@ async def search_multi(
                 continue
             for p in hits:
                 price = f"{p.effective_price:.2f} UAH" if p.effective_price is not None else "—"
+                if p.is_weighted:
+                    price += f"/{p.step_kg:g}kg"
                 unit_p = extract_unit_price(p)
                 unit_s = f" ({unit_p})" if unit_p else ""
                 sale = f" [-{p.discount_percent:.0f}%]" if p.discount_percent > 0 else ""
@@ -264,11 +271,12 @@ async def get_product(
         if format == "html":
             return product_to_html(prod)
         unit_p = extract_unit_price(prod) or "—"
+        reg = prod.regular_step_price
         return "\n".join([
             f"## {prod.name}",
-            f"- **Price**: {prod.effective_price} UAH (regular: {prod.regularPrice}, sale: -{prod.discount_percent:.0f}%)",
+            f"- **Price**: {prod.effective_price} UAH (regular: {reg}, sale: -{prod.discount_percent:.0f}%)",
             f"- **Unit price**: {unit_p}",
-            f"- **Stock**: {prod.availableQuantity} {prod.measurementUnit or ''}",
+            f"- **Stock**: {prod.availableQuantity} {prod.measurementUnit or ''} (step: {prod.multiplicityDelivery or 1})",
             f"- **Brand / Country**: {prod.brandName or '—'} / {prod.country or '—'}",
             f"- **Weight**: {prod.weightNetto or prod.weight or '—'} kg | **Barcode**: `{prod.barCode or '—'}`",
             f"- **IDs**: `productId:{prod.productId}` `cashDeskId:{prod.cashDeskId}`",
@@ -376,11 +384,15 @@ async def preview_basket(
         except Exception:
             pass
         if isinstance(res, dict):
+            # Blyzenko /orders/calculate returns money amounts in kopiykas (1 UAH = 100).
+            amount_kop = res.get("Amount")
+            total_kop = res.get("TotalPaidAmount")
+            bonus_kop = res.get("AvailableBonuses")
             summary = {
                 "store": f"#{cat.store.shopNumber} · {cat.store.address}",
-                "amount": res.get("Amount"),
-                "totalPaid": res.get("TotalPaidAmount"),
-                "availableBonuses": res.get("AvailableBonuses"),
+                "amountUah": round(amount_kop / 100.0, 2) if isinstance(amount_kop, (int, float)) else None,
+                "totalPaidUah": round(total_kop / 100.0, 2) if isinstance(total_kop, (int, float)) else None,
+                "availableBonusesUah": round(bonus_kop / 100.0, 2) if isinstance(bonus_kop, (int, float)) else None,
                 "unmatchedCatalogIds": missing,
                 "raw": res,
             }

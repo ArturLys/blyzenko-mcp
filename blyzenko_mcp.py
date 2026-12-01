@@ -132,8 +132,10 @@ async def _lifespan(_: FastMCP):
 mcp = FastMCP(
     "blyzenko-mcp",
     instructions=(
-        "Unofficial read/preview MCP for Blyzenko grocery store inventory, promos, barcodes, "
-        "stores, and basket calculation. Never places orders or processes payments."
+        "Unofficial MCP for Blyzenko grocery catalog, promos, barcodes, stores, live basket calculation, "
+        "order details, and in-store cash pickup checkout ('Оплата на касі'). "
+        "Always preview totals, store, items, and pickup wait window and ask for explicit user confirmation "
+        "before calling submit_pickup_order(confirm_purchase=True) or cancel_order(confirm_cancel=True)."
     ),
     lifespan=_lifespan,
 )
@@ -402,6 +404,19 @@ async def preview_basket(
         return f"Blyzenko error: {exc}"
 
 
+_ORDER_STATUS_LABELS: dict[str, str] = {
+    "created": "Замовлення створено",
+    "pickup": "Збір замовлення (~20 хв)",
+    "pickuped": "Очікує фіскалізації чеку",
+    "checked": "Готове — можна забирати на касі",
+    "payment-waiting": "Очікує оплати",
+    "paid": "Сплачено",
+    "delivery": "Кур'єр доставляє",
+    "completed": "Виконано",
+    "canceled": "Скасовано",
+}
+
+
 @mcp.tool()
 async def get_profile_and_orders(limit: int = 10, format: str = "md") -> str:
     """Show authenticated Blyzenko customer profile, saved addresses, and order history."""
@@ -431,6 +446,209 @@ async def get_profile_and_orders(limit: int = 10, format: str = "md") -> str:
         lines.append(f"\n### Order History ({len(orders)} total)")
         lines.append(orders_to_markdown(orders[:limit]))
         return "\n".join(lines)
+    except (BlyzenkoError, ValueError) as exc:
+        return f"Blyzenko error: {exc}"
+
+
+@mcp.tool()
+async def get_order_details(order_id: str, include_receipt: bool = True) -> str:
+    """Inspect one Blyzenko order by order_id (status, timings, pickup wait window, items, receipt)."""
+    try:
+        client = _get_client()
+        order = await client.get_order(order_id)
+        settings: dict[str, Any] = {}
+        try:
+            gs = await client.get_global_settings()
+            if isinstance(gs, dict):
+                settings = gs
+        except BlyzenkoError:
+            pass
+        receipt: Any = None
+        if include_receipt:
+            try:
+                receipt = await client.get_order_receipt(order_id)
+            except BlyzenkoError:
+                pass
+        status_code = str(order.get("status") or "") if isinstance(order, dict) else ""
+        return json.dumps(
+            {
+                "order_id": order_id,
+                "status": status_code,
+                "status_label": _ORDER_STATUS_LABELS.get(status_code, status_code),
+                "self_pickup_wait_minutes": settings.get("selfPickupWaitMinutes"),
+                "status_timings_minutes": settings.get("statusTimings"),
+                "order": order,
+                "receipt": receipt,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    except (BlyzenkoError, ValueError) as exc:
+        return f"Blyzenko error: {exc}"
+
+
+@mcp.tool()
+async def submit_pickup_order(
+    items: list[dict[str, Any]],
+    store_id: str | None = None,
+    delivery_action: str = "self",
+    payment: str = "cash",
+    no_products: str = "offer",
+    no_feedback: str = "cancel",
+    bonuses_to_write_off: float | int = 0,
+    is_include_package: bool = True,
+    comment: str = "",
+    confirm_purchase: bool = False,
+) -> str:
+    """Stage or submit Blyzenko pickup ('Оплата на касі'). Preview with confirm_purchase=False first."""
+    try:
+        client = _get_client()
+        cat = await client.get_store_catalog(store_id)
+        by_id = {p.productId: p for p in cat.products}
+        target_sid = store_id or cat.store.resolved_id or client.session.store_id
+        if not target_sid:
+            return "Blyzenko error: No store_id resolved."
+
+        order_items: list[tuple[Product, float | int]] = []
+        calc_items: list[CartCalcItem] = []
+        missing: list[str] = []
+        for entry in items:
+            pid = str(entry.get("productId") or entry.get("id") or "").strip()
+            qty = entry.get("quantity", 1)
+            if not pid:
+                continue
+            prod = by_id.get(pid)
+            if prod is None:
+                missing.append(pid)
+                continue
+            order_items.append((prod, qty))
+            calc_items.append(
+                CartCalcItem(
+                    productId=prod.productId,
+                    quantity=qty,
+                    cashDeskId=prod.cashDeskId,
+                    price=prod.price if prod.price is not None else prod.effective_price,
+                    cashdeskDiscount=float(entry.get("cashdeskDiscount", 0)),
+                )
+            )
+
+        if not order_items:
+            return "Blyzenko error: Provide valid catalog items like [{'productId': '...', 'quantity': 1}]."
+
+        gs: dict[str, Any] = {}
+        try:
+            raw_gs = await client.get_global_settings()
+            if isinstance(raw_gs, dict):
+                gs = raw_gs
+        except BlyzenkoError:
+            pass
+
+        calc = await client.calculate_order(
+            calc_items,
+            store_id=target_sid,
+            delivery_action=delivery_action,
+            bonuses_to_write_off=bonuses_to_write_off,
+        )
+        try:
+            await client.cancel_calculate()
+        except Exception:
+            pass
+
+        payload = client.build_order_payload(
+            order_items,
+            store_id=target_sid,
+            calc_response=calc if isinstance(calc, dict) else None,
+            global_settings=gs,
+            delivery=delivery_action,
+            payment=payment,
+            no_products=no_products,
+            no_feedback=no_feedback,
+            bonuses_to_write_off=bonuses_to_write_off,
+            comment=comment,
+            is_include_package=is_include_package,
+        )
+
+        if not confirm_purchase or missing:
+            timings = gs.get("statusTimings") or {}
+            est_prep = int(timings.get("created", 5)) + int(timings.get("pickup", 20))
+            return json.dumps(
+                {
+                    "status": "staged_review_required" if not missing else "unmatched_items",
+                    "action_required": (
+                        "Ask user to confirm store, exact items, total UAH, 'Оплата на касі' ('cash'), "
+                        "replacement preference, and pickup window before calling submit_pickup_order(confirm_purchase=True)."
+                    ),
+                    "store": f"#{cat.store.shopNumber} · {cat.store.address}",
+                    "store_id": target_sid,
+                    "unmatchedCatalogIds": missing,
+                    "estimated_ready_minutes": est_prep,
+                    "pickup_hold_minutes": gs.get("selfPickupWaitMinutes", 360),
+                    "pickup_hours_utc": gs.get("self"),
+                    "payment_label": "Оплата на касі" if payment == "cash" else "Онлайн оплата",
+                    "price_summary": payload["price"],
+                    "weight_kg": payload["weight"],
+                    "actions": payload["actions"],
+                    "items": [
+                        {
+                            "productId": line["productId"],
+                            "name": line["name"],
+                            "qty": line["quantity"],
+                            "unit": line["measurementUnit"],
+                            "price": line["price"],
+                            "sum": line["sum"],
+                        }
+                        for line in payload["products"]
+                    ],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+
+        res = await client.create_order(payload, confirm_purchase=True)
+        return json.dumps(
+            {
+                "status": "submitted",
+                "store": f"#{cat.store.shopNumber} · {cat.store.address}",
+                "price": payload["price"],
+                "actions": payload["actions"],
+                "response": res,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    except (BlyzenkoError, ValueError) as exc:
+        return f"Blyzenko error: {exc}"
+
+
+@mcp.tool()
+async def cancel_order(
+    order_id: str = "",
+    cancel_reason: str | None = None,
+    comment: str = "",
+    confirm_cancel: bool = False,
+) -> str:
+    """List Blyzenko cancel reasons or cancel an active order when confirm_cancel=True after approval."""
+    try:
+        client = _get_client()
+        reasons = await client.get_cancel_reasons()
+        if not confirm_cancel or not order_id.strip():
+            return json.dumps(
+                {
+                    "status": "confirmation_required",
+                    "order_id": order_id or None,
+                    "cancel_reasons": reasons,
+                    "note": "Call again with confirm_cancel=True only after user confirms canceling this Blyzenko order.",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        res = await client.cancel_order(
+            order_id,
+            cancel_reason=cancel_reason,
+            comment=comment,
+            confirm_cancel=True,
+        )
+        return json.dumps({"status": "canceled", "order_id": order_id, "response": res}, ensure_ascii=False, indent=2)
     except (BlyzenkoError, ValueError) as exc:
         return f"Blyzenko error: {exc}"
 

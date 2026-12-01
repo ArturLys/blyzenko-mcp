@@ -3,7 +3,7 @@
 Unofficial **Model Context Protocol (MCP)** server for **Blyzenko** (`delivery2.blyzenko.com.ua`), powered by [`blyzenko-api`](https://github.com/ArturLys/blyzenko-api). Lets Claude and other AI assistants search real grocery stock, compute per-kg/per-L prices, scan discounts, calculate baskets, and inspect past orders without emulators or browsers.
 
 > **Educational & Community Wrapper**
-> Built on top of reverse-engineered mobile API endpoints. Store APIs can change whenever the upstream app updates; tools return plain, structured error messages when endpoints shift or authentication expires. Never places real orders or processes payments.
+> Built on top of reverse-engineered mobile API endpoints. Store APIs can change whenever the upstream app updates; tools return plain, structured error messages when endpoints shift or authentication expires. Cash-on-pickup ordering (`submit_pickup_order`) and cancellation (`cancel_order`) require explicit `confirm_purchase=True` / `confirm_cancel=True` after staging and reviewing totals.
 
 ## Tools
 
@@ -18,6 +18,9 @@ Unofficial **Model Context Protocol (MCP)** server for **Blyzenko** (`delivery2.
 | `set_store` | Pin a store Mongo `_id` locally in `~/.config/blyzenko/session.json` | Yes (for store catalog) |
 | `preview_basket` | Calculate order total, discounts, and loyalty bonuses (`POST /orders/calculate`, read-only) | Yes |
 | `get_profile_and_orders` | Read account profile, saved addresses, active orders, and order history | Yes |
+| `get_order_details` | Inspect one order's live status label, prep timings, pickup hold window, items, and receipt | Yes |
+| `submit_pickup_order` | Stage or submit cash-on-pickup order (`Оплата на касі`) behind `confirm_purchase=True` | Yes |
+| `cancel_order` | Fetch cancel reasons or cancel an active order behind `confirm_cancel=True` | Yes |
 
 ## Quick Setup
 

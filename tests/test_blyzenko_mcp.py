@@ -57,6 +57,9 @@ def test_keyless_stdio_boot_and_list_tools(tmp_path: Path) -> None:
                     "set_store",
                     "preview_basket",
                     "get_profile_and_orders",
+                    "get_order_details",
+                    "submit_pickup_order",
+                    "cancel_order",
                 }.issubset(names)
                 for t in tools_resp.tools:
                     assert t.description and len(t.description) < 220
@@ -89,5 +92,81 @@ def test_live_authenticated_mcp_tools() -> None:
         res_prof = await blyzenko_mcp.get_profile_and_orders(limit=3)
         if blyzenko_mcp._get_client().session.is_authenticated:
             assert "Blyzenko Account" in res_prof
+
+    asyncio.run(_run())
+
+
+def test_submit_pickup_order_and_cancel_safeguards(monkeypatch) -> None:
+    from blyzenko_api import BlyzenkoClient, Product, Store, StoreCatalog
+
+    async def _run() -> None:
+        calls: list[str] = []
+        sample_prod = Product(
+            productId="101",
+            cashDeskId=1001,
+            name="Вода Моршинська 1.5л",
+            measurementUnit="шт",
+            weight=1.5,
+            price=22.5,
+            isAvailable=True,
+            _id="mongo-prod-101",
+        )
+        cat = StoreCatalog(
+            store=Store(storeId="37", shopNumber=37, address="Міхновських 23", _id="store-37"),
+            products=[sample_prod],
+        )
+
+        class FakeClient:
+            session = type("S", (), {"store_id": "store-37"})()
+
+            async def get_store_catalog(self, store_id=None):  # type: ignore[no-untyped-def]
+                return cat
+
+            async def get_global_settings(self):  # type: ignore[no-untyped-def]
+                return {
+                    "packingPrice": 0,
+                    "deliveryPrice": 55,
+                    "selfPickupWaitMinutes": 360,
+                    "statusTimings": {"created": 5, "pickup": 20},
+                }
+
+            async def calculate_order(self, items, **kwargs):  # type: ignore[no-untyped-def]
+                return {"Amount": 4500, "DiscountAmount": 0, "BonusesPaidAmount": 0, "BonusesAccrued": 0}
+
+            async def cancel_calculate(self):  # type: ignore[no-untyped-def]
+                return {"success": True}
+
+            def build_order_payload(self, items, **kwargs):  # type: ignore[no-untyped-def]
+                return BlyzenkoClient.build_order_payload(items, **kwargs)
+
+            async def create_order(self, payload, *, confirm_purchase: bool = False):  # type: ignore[no-untyped-def]
+                calls.append(f"create:{confirm_purchase}:{payload['actions']['payment']}")
+                return {"_id": "order-abc", "status": "created"}
+
+            async def get_cancel_reasons(self):  # type: ignore[no-untyped-def]
+                return [{"id": "01a1818f-dc8a-72ab-acbd-9d0c7ed9bdbc", "title": "Передумав/-ла замовляти"}]
+
+            async def cancel_order(self, oid, **kwargs):  # type: ignore[no-untyped-def]
+                calls.append(f"cancel:{oid}:{kwargs.get('confirm_cancel')}")
+                return {"status": "canceled"}
+
+        monkeypatch.setattr(blyzenko_mcp, "_get_client", lambda: FakeClient())
+
+        staged = await blyzenko_mcp.submit_pickup_order([{"productId": "101", "quantity": 2}], confirm_purchase=False)
+        assert '"status": "staged_review_required"' in staged
+        assert "Оплата на касі" in staged
+        assert '"total": 45.0' in staged
+        assert calls == []
+
+        submitted = await blyzenko_mcp.submit_pickup_order(
+            [{"productId": "101", "quantity": 2}],
+            confirm_purchase=True,
+        )
+        assert '"status": "submitted"' in submitted
+        assert calls == ["create:True:cash"]
+
+        cancel_guard = await blyzenko_mcp.cancel_order("order-abc", confirm_cancel=False)
+        assert '"status": "confirmation_required"' in cancel_guard
+        assert calls == ["create:True:cash"]
 
     asyncio.run(_run())

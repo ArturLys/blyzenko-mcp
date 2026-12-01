@@ -134,6 +134,9 @@ mcp = FastMCP(
     instructions=(
         "Unofficial MCP for Blyzenko grocery catalog, promos, barcodes, stores, live basket calculation, "
         "order details, and in-store cash pickup checkout ('Оплата на касі'). "
+        "Blyzenko has no tomorrow or time-slot picker: packing starts immediately (~25 min) during ~09:00-21:00 "
+        "and orders wait up to 6 hours ('selfPickupWaitMinutes': 360). If the user wants pickup tomorrow, "
+        "preview/stage the list now and wait until ~25-30 min before pickup to submit. "
         "Always preview totals, store, items, and pickup wait window and ask for explicit user confirmation "
         "before calling submit_pickup_order(confirm_purchase=True) or cancel_order(confirm_cancel=True)."
     ),

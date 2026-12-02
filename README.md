@@ -16,6 +16,7 @@ Unofficial **Model Context Protocol (MCP)** server for **Blyzenko** (`delivery2.
 | `get_product` | Get full details by `productId` or EAN barcode | No / Optional |
 | `find_stores` | Search Blyzenko stores by street/city or coordinates | Yes |
 | `set_store` | Pin a store Mongo `_id` locally in `~/.config/blyzenko/session.json` | Yes (for store catalog) |
+| `manage_basket` | Save, update, clear, or reorder a persistent local basket (`~/.config/blyzenko/basket.json`) | No / Yes (`reorder`) |
 | `preview_basket` | Calculate order total, discounts, and loyalty bonuses (`POST /orders/calculate`, read-only) | Yes |
 | `get_profile_and_orders` | Read account profile, saved addresses, active orders, and order history | Yes |
 | `get_order_details` | Inspect one order's live status label, prep timings, pickup hold window, items, and receipt | Yes |

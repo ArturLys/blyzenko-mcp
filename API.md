@@ -21,11 +21,14 @@ Base URL: `https://delivery2.blyzenko.com.ua/api`
 - `GET /stores/{_id}/catalog` (auth) -> store-specific `storeCatalog` (must pass Mongo `_id`)
 - `GET /products/{productId}`, `GET /products/barcode?storeId=&barCode=`
 
-## Calculation & Orders
-- `POST /orders/calculate` (auth) `{"storeId": "<_id>", "deliveryAction": "self", "bonusesToWriteOff": 0, "products": [{"productId": "...", "cashDeskId": ..., "quantity": 1, "price": ...}]}`
+## Calculation, Settings & Orders
+- `GET /settings/global` (auth) -> delivery discounts, `packingPrice`, `selfPickupWaitMinutes`, operating hours
+- `POST /orders/calculate` (auth) `{"storeId": "<_id>", "deliveryAction": "self", "bonusesToWriteOff": 0, "products": [{"productId": "...", "cashDeskId": ..., "quantity": 1, "price": ...}]}` (money returned in kopiykas)
 - `POST /orders/calculate/cancel` (auth) `{}`
+- `POST /orders` (auth) -> submit order (`delivery`: `"self"` / `"in-market"` / `"courier"`, `payment`: `"cash"` / `"card"`)
 - `GET /users/{userId}/creatio` (auth) -> user profile, saved addresses, loyalty
-- `GET /users/{userId}/orders` and `/users/{userId}/orders/active` (auth) -> customer orders
+- `GET /users/{userId}/orders`, `/users/{userId}/orders/active`, `GET /orders/{orderId}` (auth) -> customer orders
+- `GET /orders/cancel-reasons`, `POST /orders/{orderId}/cancel` (auth)
 - `GET /orders/{orderId}/receipt` (auth)
 
 ## Render Modes

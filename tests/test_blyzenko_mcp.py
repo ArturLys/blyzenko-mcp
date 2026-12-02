@@ -55,6 +55,7 @@ def test_keyless_stdio_boot_and_list_tools(tmp_path: Path) -> None:
                     "get_product",
                     "find_stores",
                     "set_store",
+                    "manage_basket",
                     "preview_basket",
                     "get_profile_and_orders",
                     "get_order_details",
@@ -62,7 +63,16 @@ def test_keyless_stdio_boot_and_list_tools(tmp_path: Path) -> None:
                     "cancel_order",
                 }.issubset(names)
                 for t in tools_resp.tools:
-                    assert t.description and len(t.description) < 220
+                    # Glama TDQS: say when to use it, describe every parameter, declare side effects.
+                    assert t.description and 120 < len(t.description) < 700, t.name
+                    assert t.annotations is not None and t.annotations.readOnlyHint is not None, t.name
+                    for pname, prop in t.inputSchema.get("properties", {}).items():
+                        assert prop.get("description"), f"{t.name}.{pname} has no description"
+
+                prompts_resp = await session.list_prompts()
+                assert {"shop_blyzenko_list", "prepare_blyzenko_pickup"}.issubset({p.name for p in prompts_resp.prompts})
+                resources_resp = await session.list_resources()
+                assert any(str(r.uri) == "blyzenko://guide/pickup-rules" for r in resources_resp.resources)
 
                 # Keyless search works via guest catalog
                 res = await session.call_tool("search_products", {"query": "молоко", "limit": 3})
@@ -168,5 +178,78 @@ def test_submit_pickup_order_and_cancel_safeguards(monkeypatch) -> None:
         cancel_guard = await blyzenko_mcp.cancel_order("order-abc", confirm_cancel=False)
         assert '"status": "confirmation_required"' in cancel_guard
         assert calls == ["create:True:cash"]
+
+    asyncio.run(_run())
+
+
+def test_manage_basket_persistence_and_reorder(tmp_path: Path, monkeypatch) -> None:
+    from blyzenko_api import BlyzenkoClient, Product, Store, StoreCatalog
+
+    monkeypatch.setenv("BLYZENKO_BASKET_FILE", str(tmp_path / "basket.json"))
+    sample_prod = Product(
+        productId="101",
+        cashDeskId=1001,
+        name="Вода Моршинська 1.5л",
+        measurementUnit="шт",
+        weight=1.5,
+        price=22.5,
+        isAvailable=True,
+        _id="mongo-prod-101",
+    )
+    cat = StoreCatalog(
+        store=Store(storeId="37", shopNumber=37, address="Міхновських 23", _id="store-37"),
+        products=[sample_prod],
+    )
+
+    class FakeClient:
+        session = type("S", (), {"store_id": "store-37"})()
+
+        async def get_store_catalog(self, store_id=None):  # type: ignore[no-untyped-def]
+            return cat
+
+        async def get_global_settings(self):  # type: ignore[no-untyped-def]
+            return {"packingPrice": 0, "deliveryPrice": 55, "selfPickupWaitMinutes": 360, "statusTimings": {"created": 5, "pickup": 20}}
+
+        async def calculate_order(self, items, **kwargs):  # type: ignore[no-untyped-def]
+            total = sum(int(round(i.price * i.quantity * 100)) for i in items)
+            return {
+                "Amount": total,
+                "TotalPaidAmount": total,
+                "DiscountAmount": 0,
+                "BonusesPaidAmount": 0,
+                "BonusesAccrued": 0,
+            }
+
+        async def cancel_calculate(self):  # type: ignore[no-untyped-def]
+            return {"success": True}
+
+        async def get_order(self, oid):  # type: ignore[no-untyped-def]
+            return {"_id": oid, "products": [{"productId": "101", "quantity": 3}]}
+
+        def build_order_payload(self, items, **kwargs):  # type: ignore[no-untyped-def]
+            return BlyzenkoClient.build_order_payload(items, **kwargs)
+
+    monkeypatch.setattr(blyzenko_mcp, "_get_client", lambda: FakeClient())
+
+    async def _run() -> None:
+        out_set = await blyzenko_mcp.manage_basket(action="set", items=[{"productId": "101", "quantity": 2}])
+        assert "Estimated subtotal: **45.00 UAH**" in out_set
+
+        out_add = await blyzenko_mcp.manage_basket(action="add", items=[{"productId": "101", "quantity": 1}])
+        assert "Estimated subtotal: **67.50 UAH**" in out_add
+
+        # preview_basket and submit_pickup_order fall back to saved basket automatically
+        prev = await blyzenko_mcp.preview_basket()
+        assert '"totalPaidUah": 67.5' in prev
+
+        staged = await blyzenko_mcp.submit_pickup_order(confirm_purchase=False)
+        assert '"status": "staged_review_required"' in staged
+        assert '"qty": 3.0' in staged
+
+        reordered = await blyzenko_mcp.manage_basket(action="reorder", order_id="order-prev", format="json")
+        assert '"quantity": 3.0' in reordered
+
+        cleared = await blyzenko_mcp.manage_basket(action="clear")
+        assert "Basket is empty" in cleared
 
     asyncio.run(_run())

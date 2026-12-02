@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.ArturLys/blyzenko-mcp",
-  "description": "Unofficial lightweight MCP server for Blyzenko grocery catalog, promos, cart preview, and order history",
+  "description": "Unofficial lightweight MCP server for Blyzenko grocery catalog, promos, persistent basket, order preview/details, and confirmed cash-on-pickup orders",
   "repository": {
     "url": "https://github.com/ArturLys/blyzenko-mcp",
     "source": "github"
@@ -26,6 +26,13 @@
         {
           "name": "BLYZENKO_STORE_ID",
           "description": "Optional default Blyzenko store ID to scope store inventory and cart calculation",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "BLYZENKO_BASKET_FILE",
+          "description": "Optional custom path for the local saved basket JSON managed by manage_basket",
           "isRequired": false,
           "isSecret": false,
           "format": "string"
